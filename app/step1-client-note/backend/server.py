@@ -9,11 +9,14 @@ It does four things:
 Start it from the step1-client-note folder with:  python3 backend/server.py
 Uses only what comes with Python 3, so there is nothing to install.
 """
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
 import sys
 import threading
+import time
 import urllib.parse
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +39,40 @@ PORT = int(os.environ.get("PORT", "8000"))
 MAX_UPLOAD = 100 * 1024 * 1024                  # 100 MB
 DEFAULT_DRAFT_MODEL = "claude-sonnet-5-5"       # typed updates, when ANTHROPIC_MODEL is blank
 _log_lock = threading.Lock()
+
+# ---- Cloud hosting (see deploy/huggingface/README.md) ----
+# HOST: 0.0.0.0 on a cloud host, 127.0.0.1 on a laptop.
+# Keys can come from environment variables (the host's secret settings) as well as backend/.env.
+# DEMO_PASSCODE: if set, only browsers that entered it at /unlock get the real AI. Everyone else
+#   gets the simulated mode, as if no key were set. The passcode itself is never stored in the cookie.
+# DAILY_AI_LIMIT: most real AI calls per day (UTC) across all visitors. 0 or blank = no limit.
+HOST = os.environ.get("HOST", "127.0.0.1")
+KEY_NAMES = ("HF_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL")
+PASSCODE = os.environ.get("DEMO_PASSCODE", "").strip()
+DAILY_LIMIT = int(os.environ.get("DAILY_AI_LIMIT", "0") or 0)
+COOKIE = "ri_unlock"
+AI_PATHS = ("/api/transcribe", "/api/draft-note", "/api/draft-update", "/api/read-document", "/api/report/draft")
+_req = threading.local()          # per request: why the real AI is off, if it is
+_usage = {"day": None, "calls": 0}
+_usage_lock = threading.Lock()
+
+
+def _unlock_token():
+    return hmac.new(PASSCODE.encode(), b"reintegrait-unlock", hashlib.sha256).hexdigest()
+
+
+def _calls_today():
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    with _usage_lock:
+        if _usage["day"] != day:
+            _usage.update(day=day, calls=0)
+        return _usage["calls"]
+
+
+def _count_call():
+    _calls_today()
+    with _usage_lock:
+        _usage["calls"] += 1
 CASE_FILE = HERE / "data" / "case-file.db"
 _store = None
 
@@ -63,6 +100,12 @@ def read_env():
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
                 values[k.strip()] = v.strip().strip('"').strip("'")
+    for k in KEY_NAMES:
+        if not values.get(k) and os.environ.get(k):
+            values[k] = os.environ[k]
+    if getattr(_req, "locked", None):
+        # Locked (no passcode, or the daily limit is used up): act as if no key were set.
+        return {k: v for k, v in values.items() if k == "ANTHROPIC_MODEL"}
     return values
 
 
@@ -100,6 +143,61 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         return super().send_head()
 
+    def _gate(self):
+        """Decide, for this request, whether the real AI is available."""
+        _req.locked = None
+        if PASSCODE:
+            got = ""
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == COOKIE:
+                    got = v
+            if not hmac.compare_digest(got, _unlock_token()):
+                _req.locked = "passcode"
+                return
+        if DAILY_LIMIT and _calls_today() >= DAILY_LIMIT:
+            _req.locked = "limit"
+
+    def _unlock_page(self, error=""):
+        msg = f'<p class="err">{error}</p>' if error else ""
+        html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Unlock real AI</title>
+<style>body{{font:16px system-ui,sans-serif;background:#f6f8fa;color:#14212e;display:grid;place-items:center;min-height:100vh;margin:0;padding:16px}}
+form{{background:#fff;border:1px solid #d9e1e8;border-radius:12px;padding:28px;max-width:360px;width:100%;display:grid;gap:12px}}
+input,button{{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid #b7c3ce}}button{{background:#1b8fc4;color:#fff;border:0;font-weight:600;cursor:pointer}}
+.err{{color:#b3261e;margin:0}}p{{margin:0}}small{{color:#566676}}</style></head><body>
+<form method="post" action="unlock"><h1 style="margin:0;font-size:1.3rem">Unlock real AI</h1>
+<p>Enter the class passcode to use the real speech-to-text and note models in this browser.</p>{msg}
+<label for="code">Passcode</label><input id="code" name="code" type="password" autocomplete="off" required autofocus>
+<button type="submit">Unlock</button><small>Without it, the demo uses saved AI output. Use made-up recordings only.</small></form></body></html>"""
+        body = html.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _unlock(self, body):
+        if not PASSCODE:
+            return self._redirect("./")
+        code = (urllib.parse.parse_qs(body.decode("utf-8", "replace")).get("code") or [""])[0].strip()
+        if not hmac.compare_digest(code.encode(), PASSCODE.encode()):
+            time.sleep(1)  # slow down guessing
+            return self._unlock_page("That passcode is not right.")
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "") == "https" else ""
+        self.send_response(303)
+        self.send_header("Location", "./")
+        self.send_header("Set-Cookie", f"{COOKIE}={_unlock_token()}; Path=/; Max-Age=604800; HttpOnly; SameSite=Lax{secure}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _redirect(self, where):
+        self.send_response(303)
+        self.send_header("Location", where)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def log_message(self, fmt, *args):
         pass  # keep the terminal quiet; AI calls print their own one-line summary
 
@@ -121,9 +219,13 @@ class Handler(SimpleHTTPRequestHandler):
         return self.rfile.read(n)
 
     def do_GET(self):
+        self._gate()
+        if self.path.split("?")[0] == "/unlock":
+            return self._unlock_page()
         if self.path.startswith("/api/status"):
             cfg = read_config()
-            return self._json(200, {"helper": True, "mode": cfg.get("mode", "simulated"),
+            return self._json(200, {"helper": True, "locked": _req.locked,
+                                    "passcode_set": bool(PASSCODE), "daily_limit": DAILY_LIMIT, "mode": cfg.get("mode", "simulated"),
                                     "provider": cfg.get("provider"), "model": cfg.get("model"),
                                     "key_found": bool(read_env().get("HF_TOKEN")),
                                     "draft_key_found": bool(read_env().get("ANTHROPIC_API_KEY")),
@@ -139,6 +241,16 @@ class Handler(SimpleHTTPRequestHandler):
             body = self._body()
         except ValueError:
             return self._json(413, {"ok": False, "error": "File is over 100 MB."})
+        self._gate()
+        if self.path.split("?")[0] == "/unlock":
+            return self._unlock(body)
+        if self.path.startswith(AI_PATHS):
+            if _req.locked:
+                why = ("Real AI is locked on this site. Open /unlock and enter the class passcode."
+                       if _req.locked == "passcode" else
+                       "Today's real AI limit is used up. The demo still works with saved AI output.")
+                return self._json(403 if _req.locked == "passcode" else 429, {"ok": False, "error": why})
+            _count_call()
         if self.path.startswith("/api/transcribe"):
             return self._transcribe(body)
         if self.path.startswith("/api/draft-update"):
@@ -422,8 +534,10 @@ def main():
     key = bool(read_env().get("HF_TOKEN"))
     print("\nReintegrAIt prototype helper")
     print(f"  Open:     http://localhost:{PORT}")
+    if PASSCODE or DAILY_LIMIT:
+        print(f"  Cloud:    passcode {'on' if PASSCODE else 'off'} · daily AI limit {DAILY_LIMIT or 'none'}")
     print(f"  AI mode:  {cfg.get('mode')}  ({cfg.get('provider')} · {cfg.get('model')})")
-    print(f"  Key:      {'found in backend/.env' if key else 'NOT FOUND. Copy backend/.env.example to backend/.env and paste your key.'}")
+    print(f"  Key:      {'found' if key else 'NOT FOUND. Copy backend/.env.example to backend/.env and paste your key.'}")
     ns = note_status(cfg)
     if ns["enabled"]:
         problems = [m for ok, m in ((ns["key_found"], "add ANTHROPIC_API_KEY to backend/.env"),
@@ -457,7 +571,7 @@ def main():
         print("  Self-test running in the background (one tiny call per model; skip with --no-check)…", flush=True)
         threading.Thread(target=selftest.run, args=(cfg, read_env()), daemon=True).start()
     try:
-        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+        ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
     except OSError as e:
         sys.exit(f"Could not start on port {PORT} ({e}). Is another copy already running? Close it or run: PORT=8001 python3 backend/server.py")
     except KeyboardInterrupt:
