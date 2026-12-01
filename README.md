@@ -10,4 +10,6 @@ See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for goals and the MVP plan.
 
 To suggest a change or leave a comment, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+**Real AI in the cloud:** [deploy/README.md](deploy/README.md) hosts the prototype and its AI helper on Render, with a class passcode and a daily limit.
+
 The Step 1 client note prototype is in [app/step1-client-note](app/step1-client-note). See its README to run it and its acceptance test.
