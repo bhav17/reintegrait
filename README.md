@@ -115,4 +115,4 @@ python3 -m unittest discover -s backend/tests   # grant report checks, no instal
 
 ## About
 
-Built for **Building an AI Company** at the University of Chicago Booth School of Business, 2026. Ideas and feedback are welcome: open an issue, or see [CONTRIBUTING.md](CONTRIBUTING.md). The project goals and MVP plan are in [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md).
+Built for **Building an AI Company** at the University of Chicago Booth School of Business, 2026. Ideas and feedback are welcome.
