@@ -1,2 +1,13 @@
 node_modules/
 app/**/screenshots/
+
+# Local secrets and caches
+.env
+__pycache__/
+*.pyc
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

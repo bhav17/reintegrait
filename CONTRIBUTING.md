@@ -4,7 +4,7 @@ Thanks for testing the prototype. Changes and comments come in as pull requests 
 
 ## Try it first
 
-- **No setup:** open the live demo at https://bhav17.github.io/reintegrait/. It runs in simulated mode, so no API key is needed and nothing you do leaves your browser.
+- **No setup:** open the live demo at https://bhav17.github.io/reintegrait/ and follow the [tutorial](docs/TUTORIAL.md). It runs in simulated mode, so no API key is needed and nothing you do leaves your browser.
 - **On your laptop:** follow `app/step1-client-note/README.md`. `python3 -m http.server 8000` in that folder is enough for the demo.
 
 ## Leave a comment (no code)

@@ -1,6 +1,6 @@
 # ReintegrAIt: project goals and MVP plan
 
-As of Oct 25, 2026. This summarizes the [MVP build plan](https://claude.ai/artifact/JJzfobdXD9yuybfwmWkjZK), the model-building spec, the step-by-step plan and the [voice capture guide](https://claude.ai/artifact/WHWuJR9XasJ5LsdDYJYV8h). Those docs hold the detail and the sources.
+As of Oct 25, 2026. This summarizes the team's MVP build plan, model-building spec, step-by-step plan and voice capture guide (kept outside this repository).
 
 ## 1. What ReintegrAIt is
 
