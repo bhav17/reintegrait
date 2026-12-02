@@ -28,7 +28,7 @@ The AI is simulated. Nothing is sent anywhere, and there is no server or login. 
 The page loads `simulated_responses.json`, and browsers block that when you double-click an HTML file. So serve the folder:
 
 ```
-cd prototype/step1-client-note
+cd app/step1-client-note
 python3 -m http.server 8000
 ```
 
